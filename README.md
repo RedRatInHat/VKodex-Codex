@@ -1,3 +1,38 @@
+# VKodex-Codex
+
+This branch is the App Server dependency for [RedRatInHat/VKodex](https://github.com/RedRatInHat/VKodex).
+It follows [Codex 0.177.3](https://github.com/openai/codex/tree/58a34cdec07973026e933ce8ee6d436df11d22b9).
+The upstream UI and IDE extensions remain separate installations. The fork adds an opt-in
+second connection inside the App Server launched by the primary client over stdio.
+
+## Companion protocol v1
+
+Use the VKodex pairing and launch commands described in its README. Without a valid
+`VKODEX_COMPANION_SPEC`, the additional listener stays off. The JSON value holds
+`protocol` (1), `home` (absolute Codex home), `client` (exact primary initialize name),
+`port` (loopback only), `tokenSha256` (hex SHA-256 of the random bearer) and
+`threads` (1–64 explicit thread IDs). The raw bearer stays in the bridge's private file.
+Every client instance needs its own port and capability. Use a dedicated profile for
+separate accounts. Keep credentials outside the repository.
+
+After the matching primary initializes, the server accepts an authenticated local
+WebSocket with client name `vkodex-companion-v1`. All application methods use the
+`vkodex/v1/` prefix. The allowed subset covers live attach, read, recent turns, unsubscribe,
+text start, steer and interrupt. The primary must already subscribe to the selected thread.
+The companion cannot cold-load it, create another thread, change sandbox or model
+settings, or answer approvals. **Text input can cause the agent to perform actions under
+the existing permissions of that thread.** Grant this capability only to a trusted bridge.
+The stdio connection controls server lifetime.
+
+The additional logic lives in [vkodex.rs](codex-rs/app-server/src/vkodex.rs) and a few
+integration points in the app-server crate. Cargo.lock aligns workspace versions with
+the release tag. Run `cargo test --locked -p codex-app-server --lib vkodex::` in
+`codex-rs`, then run the VKodex companion integration test against the built CLI.
+When updating, rebase these changes onto the matching CLI release and retest Desktop
+before updating the pinned revision in VKodex. This is a community fork.
+
+---
+
 <p align="center"><strong>Codex CLI</strong> is a coding agent from OpenAI that runs locally on your computer.
 <p align="center">
   <img src="https://github.com/openai/codex/blob/main/.github/codex-cli-splash.png" alt="Codex CLI splash" width="80%" />
