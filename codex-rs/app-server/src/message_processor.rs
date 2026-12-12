@@ -322,6 +322,10 @@ pub(crate) struct MessageProcessorArgs {
 }
 
 impl MessageProcessor {
+    pub(crate) fn vkodex_states(&self) -> crate::thread_state::ThreadStateManager {
+        self.thread_processor.thread_state_manager.clone()
+    }
+
     /// Create a new `MessageProcessor`, retaining a handle to the outgoing
     /// `Sender` so handlers can enqueue messages to be written to stdout.
     pub(crate) fn new(args: MessageProcessorArgs) -> Self {
@@ -1880,12 +1884,22 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::TurnStart { params, .. } => {
+                let preserve_owner =
+                    app_server_client_name.as_deref() == Some(crate::vkodex::CLIENT);
                 self.turn_processor
                     .turn_start(
                         request_id.clone(),
                         params,
-                        app_server_client_name.clone(),
-                        client_version.clone(),
+                        if preserve_owner {
+                            None
+                        } else {
+                            app_server_client_name.clone()
+                        },
+                        if preserve_owner {
+                            None
+                        } else {
+                            client_version.clone()
+                        },
                     )
                     .await
             }

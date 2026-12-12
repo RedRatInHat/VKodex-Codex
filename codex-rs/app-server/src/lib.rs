@@ -155,6 +155,7 @@ mod turn_cost_worker;
 mod turn_metadata;
 mod user_verification;
 mod user_verification_response;
+mod vkodex;
 
 pub use crate::code_mode_host::AppServerCodeModeHostArgs;
 pub use crate::code_mode_host::CodeModeHostTransport;
@@ -1032,6 +1033,9 @@ pub async fn run_main_with_transport_options(
             .as_path()
             .join("app-server-daemon/settings.json")
     });
+    let mut companion = single_client_mode
+        .then(|| vkodex::Listener::configured(&config.codex_home, transport_event_tx.downgrade()))
+        .flatten();
     let processor_handle = tokio::spawn({
         let auth_manager = Arc::clone(&auth_manager);
         let initialize_notification_sender = outgoing_message_sender.clone();
@@ -1256,6 +1260,16 @@ pub async fn run_main_with_transport_options(
                                             processor
                                                 .finish_json_initialize(activation, remote_control_status.clone())
                                                 .await;
+                                            if session.origin == ConnectionOrigin::Stdio
+                                                && let Some(listener) = companion.take()
+                                            {
+                                                listener.start(
+                                                    session.app_server_client_name(),
+                                                    connection_id,
+                                                    processor.vkodex_states(),
+                                                    transport_shutdown_token.child_token(),
+                                                ).await;
+                                            }
                                         }
                                     }
                                     JSONRPCMessage::Response(response) => {
@@ -1302,7 +1316,7 @@ pub async fn run_main_with_transport_options(
                                     // The board only injects mail. Subscribing it keeps idle children loaded.
                                     if session
                                         .app_server_client_name()
-                                        .is_some_and(|name| name != MESSAGE_BOARD_CLIENT_NAME)
+                                        .is_some_and(|name| name != MESSAGE_BOARD_CLIENT_NAME && name != vkodex::CLIENT)
                                     {
                                         subscriber_ids.push(*connection_id);
                                     }
