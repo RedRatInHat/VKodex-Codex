@@ -31,6 +31,8 @@ struct Spec {
     port: u16,
     token_sha256: String,
     threads: Vec<String>,
+    #[serde(default)]
+    allow_model_selection: bool,
 }
 
 pub(crate) struct Listener {
@@ -108,6 +110,7 @@ impl Listener {
             owner,
             states,
             threads: spec.threads.into_iter().collect(),
+            allow_model_selection: spec.allow_model_selection,
         });
         tokio::spawn(async move {
             tokio::select! {
@@ -124,6 +127,7 @@ struct Scope {
     owner: ConnectionId,
     states: ThreadStateManager,
     threads: HashSet<String>,
+    allow_model_selection: bool,
 }
 
 impl Scope {
@@ -167,6 +171,9 @@ impl Scope {
         };
         if !self.threads.contains(id) || (method != "thread/unsubscribe" && !self.active(id).await)
         {
+            return false;
+        }
+        if method == "thread/settings/update" && !self.allow_model_selection {
             return false;
         }
         let Some(clean) = narrow(method, id, p) else {
@@ -274,7 +281,7 @@ impl Scope {
 }
 
 // Rebuild permitted requests. No paths, history injection, permission changes,
-// model overrides or tools supplied by a secondary client.
+// per-turn model overrides or tools supplied by a secondary client.
 fn narrow(method: &str, id: &str, p: &Value) -> Option<Value> {
     let page = json!({"limit":20,"sortDirection":"desc","itemsView":"full"});
     let mut out = json!({"threadId":id});
@@ -289,6 +296,39 @@ fn narrow(method: &str, id: &str, p: &Value) -> Option<Value> {
             out["threadId"] = json!(id);
         }
         "thread/unsubscribe" => {}
+        "thread/settings/update" => {
+            // Only the next-turn defaults. Reject extra keys, even when null.
+            if p.as_object()?.len() != 3 || p["threadId"].as_str()? != id {
+                return None;
+            }
+            let model = p["model"].as_str()?;
+            if model.is_empty()
+                || model.len() > 128
+                || !model.starts_with(|c: char| c.is_ascii_alphanumeric())
+                || !model
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            {
+                return None;
+            }
+            let effort = p["effort"].as_str()?;
+            if !matches!(
+                effort,
+                "none"
+                    | "minimal"
+                    | "low"
+                    | "medium"
+                    | "high"
+                    | "xhigh"
+                    | "max"
+                    | "ultra"
+                    | "persistent"
+            ) {
+                return None;
+            }
+            out["model"] = json!(model);
+            out["effort"] = json!(effort);
+        }
         "turn/interrupt" => {
             out["turnId"] = json!(p["turnId"].as_str().filter(|s| !s.is_empty())?);
         }
@@ -319,6 +359,30 @@ fn narrow(method: &str, id: &str, p: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_only_change_model_and_effort_for_the_selected_thread() {
+        let params = json!({"threadId":"a","model":"gpt-6.3-astra","effort":"xhigh"});
+        let check = |p: &Value| narrow("thread/settings/update", "a", p);
+        assert_eq!(check(&params), Some(params.clone()));
+        for (key, value) in [
+            ("model", json!("")),
+            ("model", json!("../other")),
+            ("model", json!("x".repeat(129))),
+            ("effort", json!("unknown")),
+            ("threadId", json!("b")),
+            ("cwd", json!(".")),
+            ("sandboxPolicy", json!(null)),
+            ("permissions", json!("anything")),
+            ("approvalPolicy", json!("anything")),
+            ("collaborationMode", json!({})),
+        ] {
+            let mut invalid = params.clone();
+            invalid[key] = value;
+            assert!(check(&invalid).is_none());
+        }
+        assert!(narrow("turn/settings/update", "a", &params).is_none());
+    }
 
     #[test]
     fn inputs_need_a_correlation_id_and_one_plain_text_item() {
