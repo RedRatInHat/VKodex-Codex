@@ -19,10 +19,15 @@ After the matching primary initializes, the server accepts an authenticated loca
 WebSocket with client name `vkodex-companion-v1`. All application methods use the
 `vkodex/v1/` prefix. The allowed subset covers live attach, read, recent turns, unsubscribe,
 text start, steer and interrupt. The primary must already subscribe to the selected thread.
-The companion cannot cold-load it, create another thread, change sandbox or model
+The companion cannot cold-load it, create another thread, change sandbox
 settings, or answer approvals. **Text input can cause the agent to perform actions under
 the existing permissions of that thread.** Grant this capability only to a trusted bridge.
 The stdio connection controls server lifetime.
+
+Setting `allowModelSelection: true` in the launch spec also permits `thread/settings/update`
+with exactly `threadId`, `model` and `effort`. The default is off. This changes the defaults
+for future turns. A running turn keeps its settings. The primary must still own the selected
+chat. The bridge reads the result from that same client before acknowledging a change.
 
 The additional logic lives in [vkodex.rs](codex-rs/app-server/src/vkodex.rs) and a few
 integration points in the app-server crate. Cargo.lock aligns workspace versions with
